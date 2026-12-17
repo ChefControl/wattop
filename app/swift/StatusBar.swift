@@ -7,7 +7,7 @@ import AppKit
 
 /// What to show. Mirrors `View` in app/src/bar.rs.
 private struct BarView: Decodable, Equatable {
-    enum State: String, Decodable { case full, holding, charging, battery, weak, unknown }
+    enum State: String, Decodable { case full, holding, charging, battery, weak, loading, unknown }
     let preset: String
     let state: State
     let percent: Int?
@@ -31,9 +31,8 @@ private typealias Action = @convention(c) (UnsafePointer<CChar>) -> Void
 public func wattopBarStart(
     _ presets: UnsafePointer<CChar>, _ action: @escaping @convention(c) (UnsafePointer<CChar>) -> Void
 ) {
-    let data = Data(String(cString: presets).utf8)
-    let list = (try? JSONDecoder().decode([[String]].self, from: data)) ?? []
-    controller = StatusBar(presets: list, action: action)
+    // Without the list the item still works. Only the submenu is empty.
+    controller = StatusBar(presets: decode([[String]].self, presets, "preset list") ?? [], action: action)
 }
 
 /// Shows a new reading, as `View` JSON. Any thread can call it.
@@ -41,9 +40,19 @@ public func wattopBarStart(
 public func wattopBarUpdate(_ json: UnsafePointer<CChar>) {
     // The sampling thread has no autorelease pool that drains.
     autoreleasepool {
-        let data = Data(String(cString: json).utf8)
-        guard let view = try? JSONDecoder().decode(BarView.self, from: data) else { return }
+        guard let view = decode(BarView.self, json, "bar view") else { return }
         DispatchQueue.main.async { controller?.show(view) }
+    }
+}
+
+/// Reads JSON from the Rust side. It fails when the types here and in bar.rs drift apart, and
+/// then the bar keeps its last reading, so log the reason.
+private func decode<T: Decodable>(_ type: T.Type, _ json: UnsafePointer<CChar>, _ what: String) -> T? {
+    do {
+        return try JSONDecoder().decode(type, from: Data(String(cString: json).utf8))
+    } catch {
+        NSLog("wattop: bad %@ JSON: %@", what, String(describing: error))
+        return nil
     }
 }
 
@@ -186,7 +195,7 @@ private func digits(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
 }
 
 /// The battery: a 30 x 14 pt body whose 25 pt track fills with the charge.
-/// "!" marks a charger too weak for the load, and "?" a missing reading.
+/// "!" marks a charger too weak for the load, and "?" a failed reading.
 private func gauge(_ c: Canvas, _ x: CGFloat, _ y: CGFloat, _ view: BarView, _ ink: NSColor) {
     c.layer {
         let body = NSBezierPath(roundedRect: c.rect(x, y, 30, 14), xRadius: 3.5, yRadius: 3.5)
@@ -196,7 +205,7 @@ private func gauge(_ c: Canvas, _ x: CGFloat, _ y: CGFloat, _ view: BarView, _ i
         body.fill()
         c.box(x + 31, y + 4.5, 1.5, 5, 0.75, ink)
         guard let percent = view.percent else {
-            c.symbol("questionmark", x + 15, y + 7, 9, .bold, ink)
+            if view.state == .unknown { c.symbol("questionmark", x + 15, y + 7, 9, .bold, ink) }
             return
         }
         let charge = CGFloat(min(max(percent, 0), 100))
@@ -254,6 +263,7 @@ private func symbolName(_ state: BarView.State) -> String {
     case .charging: return "bolt.fill"
     case .battery: return "hourglass"
     case .weak: return "bolt.trianglebadge.exclamationmark.fill"
+    case .loading: return "ellipsis"
     case .unknown: return "questionmark.circle"
     }
 }

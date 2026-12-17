@@ -27,7 +27,8 @@ impl Preset {
         Preset::InputLoad,
     ];
 
-    /// The name in the settings file, the menu action and the Swift code.
+    /// The name in the settings file (`PRESET_FILE` in main.rs), the menu action and the Swift
+    /// code. A changed name resets the choice of everyone who saved the old one.
     pub fn id(self) -> &'static str {
         match self {
             Preset::TimeRemaining => "time_remaining",
@@ -49,17 +50,26 @@ impl Preset {
     }
 }
 
-/// Which symbol and words the reading gets.
+/// Which symbol and words the reading gets. `time()` picks the Time Remaining text,
+/// `symbolName()` in app/swift/StatusBar.swift the symbol next to it, and `gauge()` there
+/// the mark inside the gauge.
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
 enum State {
+    /// Plug, `Full`.
     Full,
-    /// On a charger, and the battery neither gains nor loses.
+    /// On a charger, and the battery neither gains nor loses. Plug, the charge.
     Holding,
+    /// Bolt, time to full.
     Charging,
+    /// Hourglass, time left.
     Battery,
     /// On a charger, but the battery drains: the load is above what the charger gives.
+    /// Bolt with a warning, time left. The gauge has a `!`.
     Weak,
+    /// The app has just started and has no sample yet. Three dots, and an empty gauge.
+    Loading,
+    /// Sampling failed. Question mark, also in the gauge.
     Unknown,
 }
 
@@ -85,6 +95,7 @@ impl State {
             State::Charging => "Charging",
             State::Battery => "On Battery",
             State::Weak => "Charger Too Weak",
+            State::Loading => "Reading Power",
             State::Unknown => "No Power Data",
         }
     }
@@ -113,29 +124,40 @@ pub struct View {
 const NONE: &str = "—";
 
 impl View {
-    pub fn new(r: &Result<Sample, String>, preset: Preset, login: bool, note: &str) -> Self {
-        let s = r.as_ref().ok();
+    /// `last` is the latest reading, `None` before the first one.
+    pub fn new(
+        last: Option<&Result<Sample, String>>,
+        preset: Preset,
+        login: bool,
+        note: &str,
+    ) -> Self {
+        let s = last.and_then(|r| r.as_ref().ok());
         let text = |f: &dyn Fn(&Sample) -> String| s.map_or(NONE.to_string(), f);
-        let state = s.map_or(State::Unknown, State::of);
+        let state = match last {
+            Some(Ok(s)) => State::of(s),
+            Some(Err(_)) => State::Unknown,
+            None => State::Loading,
+        };
         // A full battery trades a few watts with the charger all the time. That is not a flow.
         let net_w = |s: &Sample| match state {
             State::Full | State::Holding => 0.0,
             _ => s.battery_w,
         };
         let net = text(&|s| signed(net_w(s), 0));
-        let input = text(&|s| format!("{:.0} W", s.input_w));
-        let load = text(&|s| format!("{:.0} W", s.load_w));
+        let input = text(&|s| watts(s.input_w, 0));
+        let load = text(&|s| watts(s.load_w, 0));
         let charge = text(&|s| format!("{}%", s.percent));
-        let subtitle = match r {
-            Ok(s) => subtitle(s, state),
-            Err(e) => e.clone(),
+        let subtitle = match last {
+            Some(Ok(s)) => subtitle(s, state),
+            Some(Err(e)) => e.clone(),
+            None => "Waiting for the first reading".into(),
         };
         let title = state.title();
-        let spoken = match r {
-            Ok(_) => format!(
+        let spoken = match s {
+            Some(_) => format!(
                 "Wattop: {title}, {charge}, {subtitle}. Battery {net}, input {input}, load {load}"
             ),
-            Err(_) => format!("Wattop: {title}, {subtitle}"),
+            None => format!("Wattop: {title}, {subtitle}"),
         };
         let row = |label: &str, value: String| [label.to_string(), value];
         Self {
@@ -145,8 +167,8 @@ impl View {
             time: text(&|s| time(s, state)),
             title: title.into(),
             columns: [
-                row("Input", text(&|s| format!("{:.1} W", s.input_w))),
-                row("Load", text(&|s| format!("{:.1} W", s.load_w))),
+                row("Input", text(&|s| watts(s.input_w, 1))),
+                row("Load", text(&|s| watts(s.load_w, 1))),
                 row("Battery Net", text(&|s| signed(s.battery_w, 1))),
             ],
             details: [
@@ -174,8 +196,20 @@ impl View {
     }
 }
 
+/// Watts without a plus sign. A broken sensor value that is not a number becomes a dash.
+fn watts(w: f64, decimals: usize) -> String {
+    if w.is_finite() {
+        format!("{w:.decimals$} W")
+    } else {
+        NONE.into()
+    }
+}
+
 /// Watts with a sign. A value that rounds to zero has none.
 fn signed(w: f64, decimals: usize) -> String {
+    if !w.is_finite() {
+        return NONE.into();
+    }
     let abs = format!("{:.decimals$}", w.abs());
     let sign = match abs.parse::<f64>() {
         Ok(0.0) => "",
@@ -275,8 +309,14 @@ pub fn show(view: &View) {
     }
 }
 
+/// `None` means that the menu bar keeps its last reading, so say why on stderr.
 fn c_json(value: &impl Serialize) -> Option<CString> {
-    CString::new(serde_json::to_string(value).ok()?).ok()
+    let json = serde_json::to_string(value)
+        .inspect_err(|e| eprintln!("wattop: cannot encode the bar JSON: {e}"))
+        .ok()?;
+    CString::new(json)
+        .inspect_err(|e| eprintln!("wattop: cannot pass the bar JSON to Swift: {e}"))
+        .ok()
 }
 
 #[cfg(test)]
@@ -301,7 +341,7 @@ mod tests {
     }
 
     fn view(s: Sample) -> View {
-        View::new(&Ok(s), Preset::default(), false, "")
+        View::new(Some(&Ok(s)), Preset::default(), false, "")
     }
 
     #[test]
@@ -350,14 +390,17 @@ mod tests {
 
     #[test]
     fn full_battery_shows_full_and_no_flow() {
-        let v = view(Sample {
-            percent: 100,
-            battery_w: -1.5,
-            minutes_left: None,
-            ..charging()
-        });
-        assert_eq!(v.state, State::Full);
-        assert_eq!((v.time.as_str(), v.net.as_str()), ("Full", "0 W"));
+        for battery_w in [-1.5, -0.3, 0.0, 0.3, 1.5] {
+            let v = view(Sample {
+                percent: 100,
+                fully_charged: false,
+                battery_w,
+                minutes_left: None,
+                ..charging()
+            });
+            assert_eq!(v.state, State::Full, "at {battery_w} W");
+            assert_eq!((v.time.as_str(), v.net.as_str()), ("Full", "0 W"));
+        }
     }
 
     #[test]
@@ -399,11 +442,31 @@ mod tests {
 
     #[test]
     fn failed_sample_shows_dashes_and_the_error() {
-        let v = View::new(&Err("no battery".into()), Preset::default(), false, "");
+        let failed = Err("no battery".into());
+        let v = View::new(Some(&failed), Preset::default(), false, "");
         assert_eq!(v.state, State::Unknown);
         assert_eq!(v.percent, None);
         assert_eq!((v.time.as_str(), v.net.as_str()), (NONE, NONE));
         assert_eq!(v.subtitle, "no battery");
+    }
+
+    #[test]
+    fn no_sample_yet_is_loading_and_not_an_error() {
+        let v = View::new(None, Preset::default(), false, "");
+        assert_eq!(v.state, State::Loading);
+        assert_eq!((v.time.as_str(), v.net.as_str()), (NONE, NONE));
+        assert_eq!(
+            v.spoken,
+            "Wattop: Reading Power, Waiting for the first reading"
+        );
+    }
+
+    #[test]
+    fn broken_watts_show_a_dash() {
+        for w in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!((signed(w, 0), watts(w, 1)), (NONE.into(), NONE.into()));
+        }
+        assert_eq!(watts(58.44, 1), "58.4 W");
     }
 
     #[test]

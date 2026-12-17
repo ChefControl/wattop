@@ -17,11 +17,15 @@ use bar::{Preset, View};
 /// Latest sample and the menu's own state. Managed as app state behind a Mutex.
 struct Shared {
     preset: Preset,
-    last: Result<Sample, String>,
+    /// `None` until the first sample arrives.
+    last: Option<Result<Sample, String>>,
     /// Result of the last "Install Command-Line Tool" click.
     note: String,
 }
 
+/// Holds one `Preset::id` as a JSON string, in the app config directory. On macOS that is
+/// ~/Library/Application Support/<identifier in tauri.conf.json>. A missing or invalid file
+/// means the default view. Versions up to 0.5.0 used selection.json, which is no longer read.
 const PRESET_FILE: &str = "preset.json";
 
 fn load_preset(app: &AppHandle) -> Preset {
@@ -50,7 +54,9 @@ fn update(app: &AppHandle, change: impl FnOnce(&mut Shared)) {
     let mut g = state.lock().unwrap_or_else(|e| e.into_inner());
     change(&mut g);
     // Send it under the lock, so that two threads cannot show their readings out of order.
-    bar::show(&View::new(&g.last, g.preset, login, &g.note));
+    // This cannot deadlock only because `wattop_bar_update` hands the drawing to the main thread
+    // and returns. If it ever calls back into `on_menu` before it returns, unlock first.
+    bar::show(&View::new(g.last.as_ref(), g.preset, login, &g.note));
 }
 
 /// Runs the bundled TUI in iTerm2 when present, else `wattop` from PATH in Terminal.
@@ -103,7 +109,7 @@ fn setup(app: &mut tauri::App) {
     let handle = app.handle().clone();
     app.manage(Mutex::new(Shared {
         preset: load_preset(&handle),
-        last: Err("Loading…".into()),
+        last: None,
         note: String::new(),
     }));
     bar::start(handle.clone(), on_menu);
@@ -119,7 +125,7 @@ fn setup(app: &mut tauri::App) {
                 .as_ref()
                 .ok()
                 .map(|s| (s.plugged_in, !s.port_out.is_empty()));
-            update(&handle, |s| s.last = r);
+            update(&handle, |s| s.last = Some(r));
             widget.tick(port);
             std::thread::sleep(Duration::from_secs(1));
         }

@@ -20,19 +20,10 @@ Pick one of three views in **Show in Menu Bar**. The first is the default.
 
 Each view keeps one width, so the items next to it do not move. The symbols have one color, and macOS tints them for a light, dark or selected menu bar.
 
-The state sets the symbol and the text:
-
-| State | Time Remaining | Battery Flow |
-| --- | --- | --- |
-| Full, on a charger | plug, `Full` | full gauge, `0 W` |
-| On a charger, not charging | plug, the charge, such as `80%` | gauge, `0 W` |
-| Charging | bolt, time to full | gauge, `+` watts |
-| On battery | hourglass, time left | gauge, `−` watts |
-| Charger too weak | bolt with a warning, time left | gauge with `!`, `−` watts |
-| Sampling failed | question mark, `—` | gauge with `?`, `—` |
-
-- A `—` next to a known symbol means that macOS has no time estimate yet.
-- The charger is too weak when the battery drains on a charger. A change below half a watt counts as not charging, so the warning does not flicker.
+- **Time Remaining** shows the charge, such as `80%`, when the charger is connected but the battery is not charging.
+- A warning symbol means that the charger is too weak: the Mac uses more than it gives, so the battery drains.
+- A `—` means that there is no value yet, such as before macOS has a time estimate.
+- A question mark means that the app cannot read the power. Open the menu to see why.
 
 ## The menu
 
@@ -40,18 +31,10 @@ The state sets the symbol and the text:
 
 - **Summary:** the state, the charge and the time at the top. Below it: input, load and battery net watts, the adapter, its port, the temperature and Low Power Mode. The summary updates while the menu is open.
 - **Open Terminal Dashboard:** opens the terminal dashboard. See [Open the terminal dashboard](#open-the-terminal-dashboard).
-- **Show in Menu Bar:** a submenu with the three views. A check mark shows the current one.
+- **Show in Menu Bar:** a submenu with the three views. A check mark shows the current one. The app remembers your choice.
 - **Launch at Login:** a check item. See [Launch at login](#launch-at-login).
 - **Install Command-Line Tool:** links the bundled `wattop` to `~/.local/bin/wattop`. A line below it then shows the result. See `install()` in [app/src/cli_link.rs](../app/src/cli_link.rs).
 - **Quit Wattop:** quits the app.
-
-## Where the selection is stored
-
-The view saves to `preset.json` in the app config directory. The file holds one name: `"time_remaining"`, `"battery_flow"` or `"input_load"`. Tauri sets the directory from the app identifier, `io.github.tupe12334.wattop`. See `load_preset()` and `save_preset()` in [app/src/main.rs](../app/src/main.rs).
-
-On macOS the path is `~/Library/Application Support/io.github.tupe12334.wattop/preset.json`.
-
-If the file is missing or invalid, the app shows Time Remaining. Versions up to 0.5.0 saved a list of stats in `selection.json`. The app no longer reads that file.
 
 ## Launch at login
 
