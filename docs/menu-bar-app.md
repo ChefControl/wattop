@@ -36,6 +36,8 @@ The state sets the symbol and the text:
 
 ## The menu
 
+![Opening the menu and switching between the three views](media/menu.gif)
+
 - **Summary:** the state, the charge and the time at the top. Below it: input, load and battery net watts, the adapter, its port, the temperature and Low Power Mode. The summary updates while the menu is open.
 - **Open Terminal Dashboard:** opens the terminal dashboard. See [Open the terminal dashboard](#open-the-terminal-dashboard).
 - **Show in Menu Bar:** a submenu with the three views. A check mark shows the current one.
