@@ -153,13 +153,28 @@ impl View {
             None => "Waiting for the first reading".into(),
         };
         let title = state.title();
+        let row = |label: &str, value: String| [label.to_string(), value];
+        let details = [
+            row("Adapter", text(&adapter)),
+            row("Port", text(&port)),
+            row("Temperature", text(&|s| format!("{:.1} °C", s.temp_c))),
+            row(
+                "Low Power Mode",
+                text(&|s| match s.low_power {
+                    Some(true) => "On".into(),
+                    Some(false) => "Off".into(),
+                    None => NONE.into(),
+                }),
+            ),
+        ];
+        // VoiceOver reads the summary as one element, so it says the detail rows too.
+        let rows = details.clone().map(|[l, v]| format!("{l} {v}")).join(", ");
         let spoken = match s {
             Some(_) => format!(
-                "Wattop: {title}, {charge}, {subtitle}. Battery {net}, input {input}, load {load}"
+                "Wattop: {title}, {charge}, {subtitle}. Battery {net}, input {input}, load {load}. {rows}"
             ),
             None => format!("Wattop: {title}, {subtitle}"),
         };
-        let row = |label: &str, value: String| [label.to_string(), value];
         Self {
             preset,
             state,
@@ -169,21 +184,9 @@ impl View {
             columns: [
                 row("Input", text(&|s| watts(s.input_w, 1))),
                 row("Load", text(&|s| watts(s.load_w, 1))),
-                row("Battery Net", text(&|s| signed(s.battery_w, 1))),
+                row("Battery Flow", text(&|s| signed(net_w(s), 1))),
             ],
-            details: [
-                row("Adapter", text(&adapter)),
-                row("Port", text(&port)),
-                row("Temperature", text(&|s| format!("{:.1} °C", s.temp_c))),
-                row(
-                    "Low Power Mode",
-                    text(&|s| match s.low_power {
-                        Some(true) => "On".into(),
-                        Some(false) => "Off".into(),
-                        None => NONE.into(),
-                    }),
-                ),
-            ],
+            details,
             net,
             input,
             load,
@@ -400,7 +403,15 @@ mod tests {
             });
             assert_eq!(v.state, State::Full, "at {battery_w} W");
             assert_eq!((v.time.as_str(), v.net.as_str()), ("Full", "0 W"));
+            assert_eq!(v.columns[2], ["Battery Flow".to_string(), "0.0 W".into()]);
         }
+    }
+
+    #[test]
+    fn voiceover_reads_the_detail_rows() {
+        let rows = "load 42 W. Adapter 96W USB-C Power Adapter, Port USB-C port 2, Temperature 30.7 °C, Low Power Mode Off";
+        let v = view(charging());
+        assert!(v.spoken.ends_with(rows), "{}", v.spoken);
     }
 
     #[test]

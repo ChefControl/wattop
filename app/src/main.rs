@@ -38,12 +38,26 @@ fn load_preset(app: &AppHandle) -> Preset {
 }
 
 fn save_preset(app: &AppHandle, preset: Preset) {
-    let Ok(dir) = app.path().app_config_dir() else {
-        return;
+    let dir = match app.path().app_config_dir() {
+        Ok(dir) => dir,
+        Err(e) => {
+            eprintln!("wattop: cannot find the config folder to save the view: {e}");
+            return;
+        }
     };
-    let _ = std::fs::create_dir_all(&dir);
-    if let Ok(json) = serde_json::to_string(&preset) {
-        let _ = std::fs::write(dir.join(PRESET_FILE), json);
+    // A failed save would quietly bring back the default view at the next launch, so say why.
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        eprintln!("wattop: cannot create {}: {e}", dir.display());
+        return;
+    }
+    let path = dir.join(PRESET_FILE);
+    match serde_json::to_string(&preset) {
+        Ok(json) => {
+            if let Err(e) = std::fs::write(&path, json) {
+                eprintln!("wattop: cannot save the view to {}: {e}", path.display());
+            }
+        }
+        Err(e) => eprintln!("wattop: cannot encode the view: {e}"),
     }
 }
 
