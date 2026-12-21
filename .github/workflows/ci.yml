@@ -15,7 +15,9 @@ concurrency:
 jobs:
   check:
     name: Check (macOS)
-    runs-on: macos-latest
+    # Pinned to macOS 15, which has more free runners than macos-latest, so a PR check
+    # waits less to start. Releases still build on the newest macOS.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
